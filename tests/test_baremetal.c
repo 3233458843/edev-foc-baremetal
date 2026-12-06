@@ -1,3 +1,10 @@
+#define EDEV_FOC_DEFAULT_TOPOLOGY EDEV_FOC_STEPPER_2PH
+#define EDEV_FOC_DEFAULT_DT_S 0.00005f
+#define EDEV_FOC_DEFAULT_DUTY_MARGIN 0.05f
+#define EDEV_FOC_DEFAULT_TRIP_CURRENT_A 5.0f
+#define EDEV_FOC_DEFAULT_BUS_MIN_V 8.0f
+#define EDEV_FOC_DEFAULT_BUS_MAX_V 30.0f
+#define EDEV_FOC_DEFAULT_BUS_HYSTERESIS_V 0.5f
 #include "edev_foc.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -38,11 +45,7 @@ int main(void)
     edev_foc_t motor = EDEV_FOC_INITIALIZER;
     bridge_t bridge = {0};
     const edev_foc_ops_t ops = {.gate = gate, .winding = winding};
-    const edev_foc_config_t config = {
-        .dt = 0.00005f, .trip_current = 5.0f, .bus_min = 8.0f, .bus_max = 30.0f,
-        .duty_margin = 0.05f, .topology = EDEV_FOC_STEPPER_2PH,
-        .params = EDEV_FOC_PARAMS_DEFAULT
-    };
+    const edev_foc_config_t config = EDEV_FOC_CONFIG_DEFAULT;
     edev_foc_params_t params;
     edev_foc_sample_t sample = {.ia = 0, .ib = 0, .ic = NAN, .bus_voltage = 24};
     edev_foc_status_t snapshot;

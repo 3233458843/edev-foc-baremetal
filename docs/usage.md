@@ -2,6 +2,8 @@
 
 第一次尝试可以从 PC 上的模拟控制台开始，再把同一套调用接到开发板。库实现单轴 dq 电流闭环。板级提供转子电角度、绕组电流和同步输出。速度环、位置环若由应用实现，其输出可作为电流给定。使用 STEP/DIR 脉冲接口的步进驱动器不能直接接收本库的双绕组电压指令。[按平台接入](platforms.md)
 
+单绕组、单霍尔的 H 桥驱动使用[单相霍尔模式](single-hall.md)，Shell 使用 `current <A>`，三相和步进使用 `current <id> <iq>`。
+
 ## 1. 在电脑上走一遍
 
 准备 C99 编译器、CMake、Ninja 和两个源码包。从含 FOC `CMakeLists.txt` 的目录执行。把引号中的路径替换为含 `src/edev_shell.c` 的 **Shell 包根目录**。Windows 可在 MinGW-w64 GCC 的终端执行，Linux/macOS 可使用系统的 GCC/Clang。
@@ -12,7 +14,7 @@ cmake --build build-guide
 ctest --test-dir build-guide --output-on-failure
 ```
 
-Windows PowerShell 运行 `.\build-guide\edev_foc_demo.exe`，Linux/macOS 运行 `./build-guide/edev_foc_demo`。追加 `--stepper` 切换到两相，`--replay` 输出一段可重复的 ANSI 会话并退出。交互模式按 Ctrl-D 退出。终端至少 80 列 × 16 行。只用核心时将 `EDEV_FOC_WITH_SHELL` 设为 `OFF`，可以省去 Shell 路径，测试只包含两个核心用例。
+Windows PowerShell 运行 `.\build-guide\edev_foc_demo.exe`，Linux/macOS 运行 `./build-guide/edev_foc_demo`。追加 `--stepper` 切换到两相，`--replay` 输出一段可重复的 ANSI 会话并退出。交互模式按 Ctrl-D 退出。终端至少 80 列 × 16 行。只用核心时将 `EDEV_FOC_WITH_SHELL` 设为 `OFF`，可以省去 Shell 路径，可运行核心保护测试与三种 PORT 示例。
 
 在**主机演示**中逐行输入下列命令。演示给出固定 24 V 和零电流反馈，适合看状态和输出如何变化。下面的增益、电流值仅供这次模拟使用。
 
@@ -28,16 +30,18 @@ stop
 
 第二次查询会显示 active 和 pending，提交后 `[edits]` 消失。`start` 成功后第一行变为 RUNNING，`current` 将 q 轴目标改为 200 mA。三相面板显示 A/B/C 占空比的千分值，两相面板显示 A/B 带符号的绕组电压比千分值。模拟反馈始终为零，因此它不能验证真实电流跟踪效果。[完整主机程序](../examples/host/main.c)
 
+按 Ctrl-T、Ctrl-Y、Ctrl-G 可模拟升温、过温和冷却。加上 `--protection-replay` 可自动演示并检查恢复过程。[逐步操作与预期读数](protection.md)
+
 ## 2. 向固件加入源文件
 
 以下路径分别相对于 FOC 包和 Shell 包。只选择一行配置，每个源文件参与编译一次。
 
 | 使用方式 | 源文件 | 编译器头文件目录 |
 |---|---|---|
-| 只有电流环 | FOC 的 `src/edev_foc.c`、`src/edev_foc_topology.c` | FOC 的 `include` |
+| 只有电流环 | FOC 的 `src/edev_foc.c`、`src/edev_foc_topology.c`、`src/edev_foc_protection.c` | FOC 的 `include` |
 | 电流环 + 控制台 | 上一行全部，另加 FOC 的 `components/shell_binding/edev_foc_console.c`、`components/shell_binding/edev_foc_shell_binding.c`，Shell 的 `src/edev_shell.c` | 上一行目录、FOC 的 `components/shell_binding`、Shell 的 `include` |
 
-保留 `src/edev_foc_internal.h` 与两个核心实现同目录。固件使用 C99 或更新的 C 编译模式，链接数学库（GNU 工具链需要时将 `-lm` 放在对象文件之后）。保留 NaN/Inf 检查，避免对核心启用假定所有值有限的 `-ffast-math`。包含 Shell 时还要有整数 `snprintf` 和标准字符串函数。两个包随附的 `edev_status.h` 定义相同。电机、控制台和端口上下文放在能覆盖整个使用期的存储中。多个电机可以共用同一张静态回调表，每个电机各有实例、配置和硬件上下文。
+保留 `src/edev_foc_internal.h` 与核心实现同目录。固件使用 C99 或更新的 C 编译模式，链接数学库（GNU 工具链需要时将 `-lm` 放在对象文件之后）。保留 NaN/Inf 检查，避免对核心启用假定所有值有限的 `-ffast-math`。包含 Shell 时还要有整数 `snprintf` 和标准字符串函数。两个包随附的 `edev_status.h` 定义相同。电机、控制台和端口上下文放在能覆盖整个使用期的存储中。多个电机可以共用同一张静态回调表，每个电机各有实例、配置和硬件上下文。
 
 ## 3. 板级需要提供什么
 
@@ -138,13 +142,13 @@ edev_status_t axis_console_attach(const edev_foc_console_port_t *port)
 | 命令 | 效果 |
 |---|---|
 | `param`、`param get kp_q` | 列出键，读取生效值；有草稿时同时显示 pending |
-| `param set kp_q 1.25` | 暂存一个数值。可用键为 `kp_d ki_d kp_q ki_q limit_a` |
+| `param set kp_q 1.25` | 暂存一个数值。基础键为 `kp_d ki_d kp_q ki_q limit_a`，保护键见[保护指南](protection.md) |
 | `param apply`、`param discard` | READY 才能整组提交。discard 清除草稿 |
 | `start`、`current 0 0.2`、`stop` | 启动、设置 d/q 给定（A）、关断 |
-| `clearfault` | 排除物理故障并确认关断后，从 FAULT 回 READY |
+| `clearfault` | 原因已解除、收到健康的故障后样本、满足启用通道的恢复条件后，从 FAULT 回 READY |
 | `status`、`watch off`、`watch on`、`clear` | 显示面板、暂停/恢复面板数据读取、重绘固定页面 |
 
-用 C 调参时先 `edev_foc_get_params` 读全组，在副本上改值，再于 READY 调用 `edev_foc_apply_params`。Shell 首次编辑会记录原值，提交时用 `edev_foc_apply_params_if` 比较；若应用已更新了有效参数，Shell 返回 CONFLICT，先 discard、重读再编辑。提交立即更新 RAM，同时清零给定和积分器，重启将重新读取编译配置。
+用 C 调参时先 `edev_foc_get_params` 读全组，在副本上改值，再于 READY 调用 `edev_foc_apply_params`。FOC Console 首次编辑会记录整组原值，提交时用 `edev_foc_apply_tuning_if` 比较；若应用已更新了有效参数，Shell 返回 CONFLICT，先 discard、重读再编辑。提交立即更新 RAM，同时清零给定和积分器，重启将重新读取编译配置。
 
 ## 6. 首次联调时怎样判断问题
 

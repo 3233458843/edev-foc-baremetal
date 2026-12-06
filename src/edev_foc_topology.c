@@ -9,6 +9,7 @@ static float clamp(float x, float lo, float hi)
     return fminf(hi, fmaxf(lo, x));
 }
 
+#if !EDEV_FOC_SINGLE_HALL_ONLY
 void edev_foc_stationary_current(edev_foc_topology_t topology, const edev_foc_sample_t *s,
                                  float *alpha, float *beta)
 {
@@ -20,11 +21,12 @@ void edev_foc_stationary_current(edev_foc_topology_t topology, const edev_foc_sa
         *beta = (s->ib - s->ic) * INV_SQRT3;
     }
 }
+#endif
 
 float edev_foc_voltage_limit(const edev_foc_config_t *c, float bus_voltage)
 {
     const float available = 1.0f - 2.0f * c->duty_margin;
-    if (c->topology == EDEV_FOC_STEPPER_2PH)
+    if (EDEV_FOC_SINGLE_HALL_ONLY || c->topology != EDEV_FOC_3PH)
         return bus_voltage * available;
     return bus_voltage * INV_SQRT3 * available;
 }
@@ -33,7 +35,15 @@ edev_status_t edev_foc_stage_output(edev_foc_t *d, float alpha, float beta, floa
 {
     const float margin = d->config.duty_margin;
     edev_status_t rc;
-    if (d->config.topology == EDEV_FOC_STEPPER_2PH) {
+    if (EDEV_FOC_IS_HALL(d->config.topology)) {
+        const int polarity = (alpha > 0) - (alpha < 0);
+        const float duty = fminf(fabsf(alpha) / bus_voltage, 1.0f - 2.0f * margin);
+        rc = d->ops->bridge(d->ctx, polarity, duty);
+        if (rc == EDEV_OK) {
+            d->status.bridge_polarity = polarity;
+            d->status.bridge_duty = duty;
+        }
+    } else if (d->config.topology == EDEV_FOC_STEPPER_2PH) {
         const float available = 1.0f - 2.0f * margin;
         const float a = clamp(alpha / bus_voltage, -available, available);
         const float b = clamp(beta / bus_voltage, -available, available);

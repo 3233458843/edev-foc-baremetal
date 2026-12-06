@@ -48,12 +48,27 @@ typedef struct {
      * @return Mapped EDEV status. Foreground, serialized, no retained pointer.
      */
     edev_status_t (*apply_params)(void *ctx, const edev_foc_params_t *expected, const edev_foc_params_t *params);
+    /** @brief Optional pair for editing gains and protection limits as one transaction.
+     * get_tuning copies active values and version to out on success. apply_tuning
+     * compares expected and commits pending in READY under the same serialization.
+     * All pointers are borrowed for the foreground call, with mapped EDEV results.
+     * Targets supplying only get_params/apply_params expose the original five keys.
+     */
+    edev_status_t (*get_tuning)(void *ctx, edev_foc_tuning_t *out);
+    edev_status_t (*apply_tuning)(void *ctx, const edev_foc_tuning_t *expected,
+                                  const edev_foc_tuning_t *pending);
+    /** @brief Supply instead of current for a single-Hall winding. Selects scalar commands.
+     * @param ctx Borrowed motor context.
+     * @param amps Winding current command in amperes.
+     * @return Mapped motor status. Foreground, externally serialized and bounded.
+     */
+    edev_status_t (*winding_current)(void *ctx, float amps);
 } edev_foc_shell_target_t;
 
 /** @brief Caller-owned binding and pending RAM edits. One foreground owner per motor. */
 typedef struct {
     const edev_foc_shell_target_t *target;
-    edev_foc_params_t original, pending;
+    edev_foc_tuning_t original, pending;
     bool has_pending;
 } edev_foc_shell_t;
 

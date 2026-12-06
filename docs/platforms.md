@@ -13,15 +13,19 @@
 | FreeRTOS / RT-Thread | 上述 MCU 的 BSP + 前台任务 | 谁访问同一电机、哪个 IRQ 会抢占 |
 | Windows / Linux / macOS | 自带主机演示 | ANSI 交互、参数编辑、两种拓扑的面板 |
 
+各平台共用同一组[保护信号、监测时限与台架验收步骤](protection.md)。
+
+PY32F002B 的 N+P 全桥、霍尔信号、同步采样和两个 PORT 回调见[单相换相接入指南](single-hall.md)。
+
 ## 工程接线
 
-非 CMake 工程按 [源文件清单](usage.md) 添加两个或五个 C 文件，包含目录加入工程设置，同时保留相对目录结构。不要把测试、主机 `main.c` 加入固件。CMake 固件也可直接写入已有 target。下例假设项目已创建 `firmware`，两个源码包分别放在项目根的 `vendor/foc` 和 `vendor/shell`。
+非 CMake 工程按 [源文件清单](usage.md) 添加三个或六个 C 文件，包含目录加入工程设置，同时保留相对目录结构。不要把测试、主机 `main.c` 加入固件。CMake 固件也可直接写入已有 target。下例假设项目已创建 `firmware`，两个源码包分别放在项目根的 `vendor/foc` 和 `vendor/shell`。
 
 ```cmake
 set(FOC "${CMAKE_CURRENT_SOURCE_DIR}/vendor/foc")
 set(SHELL_SRC "${CMAKE_CURRENT_SOURCE_DIR}/vendor/shell")
 target_sources(firmware PRIVATE
-    "${FOC}/src/edev_foc.c" "${FOC}/src/edev_foc_topology.c"
+    "${FOC}/src/edev_foc.c" "${FOC}/src/edev_foc_topology.c" "${FOC}/src/edev_foc_protection.c"
     "${FOC}/components/shell_binding/edev_foc_console.c"
     "${FOC}/components/shell_binding/edev_foc_shell_binding.c"
     "${SHELL_SRC}/src/edev_shell.c")
@@ -72,7 +76,7 @@ void board_leave(void *ctx, uintptr_t previous)
 
 ```cmake
 idf_component_register(
-    SRCS "foc/src/edev_foc.c" "foc/src/edev_foc_topology.c"
+    SRCS "foc/src/edev_foc.c" "foc/src/edev_foc_topology.c" "foc/src/edev_foc_protection.c"
          "foc/components/shell_binding/edev_foc_console.c"
          "foc/components/shell_binding/edev_foc_shell_binding.c"
          "shell/src/edev_shell.c"
@@ -96,7 +100,7 @@ idf_component_register(
 
 ## TI C2000 · CCS / C2000Ware
 
-从对应器件的 ePWM 触发 ADC SOC 示例开始，在 CCS 工程加入两个核心 C 文件和 FOC 头文件目录，使用支持 C99 的 C28x CPU 编译配置。先编译和链接核心，确认运行库提供单精度数学函数。用 ADC 完成中断读出对应 SOC 的结果并调用 step，ePWM 的 CMPA/B 影子寄存器选择统一装载事件，多模块使用相同的时基。用 Trip Zone 路由独立关断信号，按板级闸门状态实现 gate。同步测量 SOCA 触发与 PWM 实际装载边沿。
+从对应器件的 ePWM 触发 ADC SOC 示例开始，在 CCS 工程加入三个核心 C 文件和 FOC 头文件目录，使用支持 C99 的 C28x CPU 编译配置。先编译和链接核心，确认运行库提供单精度数学函数。用 ADC 完成中断读出对应 SOC 的结果并调用 step，ePWM 的 CMPA/B 影子寄存器选择统一装载事件，多模块使用相同的时基。用 Trip Zone 路由独立关断信号，按板级闸门状态实现 gate。同步测量 SOCA 触发与 PWM 实际装载边沿。
 
 C28x 的 C 字节通常为 16 位。控制台公开接口用到了精确 8 位的 `uint8_t` 并假定字节流与 ASCII 长度对应，不能将完整组合包直接声明为兼容。评估时先在 C28x 上构建纯 FOC，再选择由可用的 8 位字节处理器承载 Shell，或单独设计并验证串口字节适配。选用双处理器时，命令转发和一致性快照由应用实现。本次未用 TI 工具链构建。[C2000Ware](https://www.ti.com/tool/C2000WARE)
 
@@ -109,9 +113,9 @@ C28x 的 C 字节通常为 16 位。控制台公开接口用到了精确 8 位�
 
 | 层级 | 验收动作 |
 |---|---|
-| 主机 | 用手册命令运行 7 项 CTest；分别运行两种拓扑的 `--replay`；命令行输入半段时面板刷新，草稿应保留 |
+| 主机 | 用手册命令运行 CTest 全集；分别运行两种拓扑的 `--replay`；命令行输入半段时面板刷新，草稿应保留 |
 | 编译 | 用目标 CPU、ABI、优化级别编译核心和可选控制台，并在真实固件链接器中检查 libm、RAM 和栈用量 |
 | 未使能功率级 | 测 ADC 频率、电流零点、母线标定与电角度；检查计数递增、gate 禁止和中性输出的实际生效顺序 |
 | 板上闭环 | 验证硬件故障关断、漏采样关断、各相符号和电压方向，再用该机允许的低电流给定观察跟踪与最坏时延 |
 
-本次在 Windows 从源码构建并运行组合测试。五个 C 源分别以 Cortex-M4、ESP32-S3 Xtensa、RISC-V RV32IMAC 工具链编译成对象。上面的 ESP-IDF 组件清单还用于 ESP32-S3 最小应用，实际链接并生成了 ELF 和固件镜像。STM32F411 的 CMSIS 临界区片段通过设备头文件编译。板级 PWM、ADC 与故障联动、其余 MCU 工程和 RTOS 最坏时延需要在目标环境验收。[验证记录](../VERIFICATION.md)
+早期版本的五个 C 源分别以 Cortex-M4、ESP32-S3 Xtensa、RISC-V RV32IMAC 工具链编译成对象。上面的 ESP-IDF 组件清单还用于 ESP32-S3 最小应用，实际链接并生成了 ELF 和固件镜像。STM32F411 的 CMSIS 临界区片段通过设备头文件编译。板级 PWM、ADC 与故障联动、其余 MCU 工程和 RTOS 最坏时延需要在目标环境验收。[验证记录](../VERIFICATION.md)

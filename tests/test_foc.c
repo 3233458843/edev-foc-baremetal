@@ -40,7 +40,7 @@ static edev_foc_config_t config(void)
 }
 static edev_foc_sample_t sample(void)
 {
-    edev_foc_sample_t s = {0, 0, 0, 24, 0, false};
+    edev_foc_sample_t s = {.bus_voltage = 24};
     return s;
 }
 static edev_status_t start_with_feedback(edev_foc_t *motor)
@@ -114,12 +114,18 @@ static void recovery(void)
     assert(start_with_feedback(&d) == EDEV_ERR_IO && !f.enabled);
     assert(d.state == EDEV_FOC_FAULT);
     f.pwm_error = EDEV_OK;
+    assert(edev_foc_clear_fault(&d) == EDEV_ERR_INVALID_STATE);
+    assert(edev_foc_step(&d, &s) == EDEV_OK && !f.enabled);
     assert(edev_foc_clear_fault(&d) == EDEV_OK);
+    assert(edev_foc_start(&d) == EDEV_ERR_INVALID_STATE);
     f.gate_on_error = EDEV_ERR_BUSY;
     assert(start_with_feedback(&d) == EDEV_ERR_BUSY);
     assert(d.state == EDEV_FOC_FAULT && !f.enabled);
     f.gate_on_error = EDEV_OK;
+    assert(edev_foc_clear_fault(&d) == EDEV_ERR_INVALID_STATE);
+    assert(edev_foc_step(&d, &s) == EDEV_OK && !f.enabled);
     assert(edev_foc_clear_fault(&d) == EDEV_OK);
+    assert(edev_foc_start(&d) == EDEV_ERR_INVALID_STATE);
     assert(start_with_feedback(&d) == EDEV_OK);
     f.pwm_error = EDEV_ERR_TIMEOUT;
     f.gate_off_error = EDEV_ERR_IO;
@@ -129,12 +135,21 @@ static void recovery(void)
     assert(status.last_error == EDEV_ERR_TIMEOUT && status.cleanup_error == EDEV_ERR_IO);
     assert(edev_foc_set_current(&d, 0, 1) == EDEV_ERR_INVALID_STATE);
     assert(edev_foc_clear_fault(&d) == EDEV_ERR_INVALID_STATE);
+    assert(status.first_gate_off_attempted && status.first_gate_off_error == EDEV_ERR_IO);
     f.gate_off_error = f.pwm_error = EDEV_OK;
     assert(edev_foc_stop(&d) == EDEV_OK && d.state == EDEV_FOC_FAULT);
+    assert(edev_foc_get_status(&d, &status) == EDEV_OK && status.gate_off_confirmed);
+    assert(status.first_gate_off_error == EDEV_ERR_IO && status.cleanup_error == EDEV_OK);
+    assert(edev_foc_clear_fault(&d) == EDEV_ERR_INVALID_STATE);
+    assert(edev_foc_step(&d, &s) == EDEV_OK && !f.enabled);
     assert(edev_foc_clear_fault(&d) == EDEV_OK);
+    assert(edev_foc_start(&d) == EDEV_ERR_INVALID_STATE);
     assert(start_with_feedback(&d) == EDEV_OK);
     assert(edev_foc_step(&d, NULL) == EDEV_ERR_INVALID_ARG && !f.enabled);
+    assert(edev_foc_clear_fault(&d) == EDEV_ERR_INVALID_STATE);
+    assert(edev_foc_step(&d, &s) == EDEV_OK && !f.enabled);
     assert(edev_foc_clear_fault(&d) == EDEV_OK);
+    assert(edev_foc_start(&d) == EDEV_ERR_INVALID_STATE);
     assert(start_with_feedback(&d) == EDEV_OK);
     s.ia = c.trip_current;
     assert(edev_foc_step(&d, &s) == EDEV_ERR_IO && !f.enabled);
@@ -201,9 +216,93 @@ static void protection(void)
         assert(edev_foc_deinit(&d) == EDEV_OK);
     }
 }
+static void diagnostic_episode(void)
+{
+    edev_foc_t d = EDEV_FOC_INITIALIZER;
+    edev_foc_config_t c = config();
+    edev_foc_sample_t s = sample();
+    fake_t f = {0};
+    edev_foc_status_t status;
+    const uint32_t first = EDEV_FOC_FAULT_PHASE_B | EDEV_FOC_FAULT_BUS_UV | EDEV_FOC_FAULT_HARDWARE;
+    c.bus_hysteresis = 2;
+    assert(edev_foc_init(&d, &c, &ops, &f) == EDEV_OK);
+    assert(start_with_feedback(&d) == EDEV_OK);
+    s.ib = -10; s.bus_voltage = 7; s.hardware_fault = true;
+    assert(edev_foc_step(&d, &s) == EDEV_ERR_IO && !f.enabled);
+    assert(edev_foc_get_status(&d, &status) == EDEV_OK);
+    assert(status.first_faults == first && status.active_faults == first && status.seen_faults == first);
+    assert(status.first_sample_valid && status.first_sample.ib == -10 && status.gate_off_confirmed);
+    s.ib = NAN; s.bus_voltage = NAN;
+    assert(edev_foc_step(&d, &s) == EDEV_ERR_INVALID_ARG);
+    assert(edev_foc_get_status(&d, &status) == EDEV_OK);
+    assert(status.active_faults == (first | EDEV_FOC_FAULT_SAMPLE));
+    s = sample(); s.bus_voltage = 9; s.ic = 10;
+    assert(edev_foc_report_fault(&d, EDEV_FOC_FAULT_HARDWARE) == EDEV_ERR_IO);
+    assert(edev_foc_step(&d, &s) == EDEV_ERR_IO);
+    assert(edev_foc_get_status(&d, &status) == EDEV_OK);
+    assert(status.active_faults == (EDEV_FOC_FAULT_BUS_UV | EDEV_FOC_FAULT_PHASE_C | EDEV_FOC_FAULT_HARDWARE));
+    assert(status.seen_faults == (first | EDEV_FOC_FAULT_PHASE_C | EDEV_FOC_FAULT_SAMPLE) && status.first_sample.ib == -10);
+    s.ic = 0; s.bus_voltage = 10;
+    assert(edev_foc_step(&d, &s) == EDEV_ERR_IO);
+    assert(edev_foc_report_fault(&d, 0) == EDEV_OK);
+    assert(edev_foc_clear_fault(&d) == EDEV_ERR_INVALID_STATE);
+    assert(edev_foc_step(&d, &s) == EDEV_OK && f.pwms == 1);
+    assert(edev_foc_clear_fault(&d) == EDEV_OK);
+    assert(edev_foc_get_status(&d, &status) == EDEV_OK && status.first_faults == first);
+    assert(edev_foc_start(&d) == EDEV_ERR_INVALID_STATE);
+    assert(start_with_feedback(&d) == EDEV_OK);
+    assert(edev_foc_report_fault(&d, EDEV_FOC_FAULT_SAMPLE_TIMEOUT) == EDEV_ERR_IO && !f.enabled);
+    assert(edev_foc_get_status(&d, &status) == EDEV_OK);
+    assert(status.first_faults == EDEV_FOC_FAULT_SAMPLE_TIMEOUT && !status.first_sample_valid);
+    assert(edev_foc_deinit(&d) == EDEV_OK);
+}
+
+static void tuning_envelope(void)
+{
+    edev_foc_t d = EDEV_FOC_INITIALIZER;
+    edev_foc_config_t c = config();
+    edev_foc_tuning_t base, next, actual;
+    fake_t f = {0};
+    assert(edev_foc_init(&d, &c, &ops, &f) == EDEV_OK);
+    assert(edev_foc_get_tuning(&d, &base) == EDEV_OK);
+    next = base;
+    next.bus_min = 6;
+    next.params.kp_d = 10;
+    assert(edev_foc_apply_tuning_if(&d, &base, &next) == EDEV_ERR_INVALID_ARG);
+    assert(edev_foc_get_tuning(&d, &actual) == EDEV_OK && actual.params.kp_d == 2);
+    next.bus_min = 12;
+    next.bus_hysteresis = 25;
+    assert(edev_foc_apply_tuning_if(&d, &base, &next) == EDEV_ERR_INVALID_ARG);
+    next.bus_hysteresis = 2;
+    next.trip_current = 8;
+    assert(edev_foc_apply_tuning_if(&d, &base, &next) == EDEV_OK);
+    assert(edev_foc_apply_tuning_if(&d, &base, &next) == EDEV_ERR_CONFLICT);
+    assert(edev_foc_get_tuning(&d, &actual) == EDEV_OK && actual.params.kp_d == 10 && actual.trip_current == 8);
+    assert(edev_foc_deinit(&d) == EDEV_OK);
+    assert(edev_foc_init(&d, &c, &ops, &f) == EDEV_OK);
+    assert(edev_foc_apply_tuning_if(&d, &base, &next) == EDEV_ERR_CONFLICT);
+    assert(edev_foc_get_tuning(&d, &actual) == EDEV_OK && actual.params.kp_d == 2 && actual.trip_current == 10);
+    assert(edev_foc_deinit(&d) == EDEV_OK);
+    assert(edev_foc_init(&d, &d.config, &ops, &f) == EDEV_OK);
+    assert(edev_foc_get_tuning(&d, &actual) == EDEV_OK && actual.trip_current == 10);
+    assert(edev_foc_deinit(&d) == EDEV_OK);
+    c.max_current_limit = 3;
+    assert(edev_foc_init(&d, &c, &ops, &f) == EDEV_ERR_INVALID_ARG);
+    c.params.current_limit = 2;
+    assert(edev_foc_init(&d, &c, &ops, &f) == EDEV_OK);
+    assert(edev_foc_get_tuning(&d, &base) == EDEV_OK);
+    next = base;
+    next.params.current_limit = 3.1f;
+    assert(edev_foc_apply_params(&d, &next.params) == EDEV_ERR_INVALID_ARG);
+    assert(edev_foc_apply_tuning_if(&d, &base, &next) == EDEV_ERR_INVALID_ARG);
+    assert(edev_foc_get_tuning(&d, &actual) == EDEV_OK && actual.params.current_limit == 2);
+    next.params.current_limit = 3;
+    assert(edev_foc_apply_tuning_if(&d, &base, &next) == EDEV_OK);
+    assert(edev_foc_deinit(&d) == EDEV_OK);
+}
 int main(void)
 {
-    lifecycle(); recovery(); control(); protection();
+    lifecycle(); recovery(); control(); protection(); diagnostic_episode(); tuning_envelope();
     puts("PASS: lifecycle, copied config, output preservation, cleanup retry, faults, transforms, duty sweep");
     return 0;
 }

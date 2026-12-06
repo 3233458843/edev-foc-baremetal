@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     if (argc == 3) cfg.topology = EDEV_FOC_STEPPER_2PH;
     edev_shell_config_t ui, before;
     edev_foc_status_t snapshot;
-    edev_foc_sample_t sample = {0, 0, 0, 24, 0, false};
+    edev_foc_sample_t sample = {.bus_voltage = 24};
     unsigned old, i;
     memset(&ui, 0xa5, sizeof(ui)); before = ui;
     assert(edev_foc_shell_make_config(&binding, NULL, &ui) == EDEV_ERR_INVALID_ARG);

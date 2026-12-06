@@ -41,20 +41,28 @@ static edev_status_t status(void *ctx, edev_foc_status_t *out)
     c->port.leave(c->port.ctx, key);
     return rc;
 }
-static edev_status_t get_params(void *ctx, edev_foc_params_t *out)
+static edev_status_t winding_current(void *ctx, float amps)
 {
     edev_foc_console_t *c = ctx;
     uintptr_t key = c->port.enter(c->port.ctx);
-    edev_status_t rc = edev_foc_get_params(c->motor, out);
+    edev_status_t rc = edev_foc_set_winding_current(c->motor, amps);
     c->port.leave(c->port.ctx, key);
     return rc;
 }
-static edev_status_t apply_params(void *ctx, const edev_foc_params_t *expected,
-                                  const edev_foc_params_t *params)
+static edev_status_t get_tuning(void *ctx, edev_foc_tuning_t *out)
 {
     edev_foc_console_t *c = ctx;
     uintptr_t key = c->port.enter(c->port.ctx);
-    edev_status_t rc = edev_foc_apply_params_if(c->motor, expected, params);
+    edev_status_t rc = edev_foc_get_tuning(c->motor, out);
+    c->port.leave(c->port.ctx, key);
+    return rc;
+}
+static edev_status_t apply_tuning(void *ctx, const edev_foc_tuning_t *expected,
+                                  const edev_foc_tuning_t *pending)
+{
+    edev_foc_console_t *c = ctx;
+    uintptr_t key = c->port.enter(c->port.ctx);
+    edev_status_t rc = edev_foc_apply_tuning_if(c->motor, expected, pending);
     c->port.leave(c->port.ctx, key);
     return rc;
 }
@@ -85,8 +93,10 @@ edev_status_t edev_foc_console_init(edev_foc_console_t *c, edev_foc_t *motor,
     c->shell = (edev_shell_t)EDEV_SHELL_INITIALIZER;
     c->target = (edev_foc_shell_target_t){
         .ctx = c, .start = start, .stop = stop, .clear_fault = clear,
-        .current = current, .status = status, .get_params = get_params, .apply_params = apply_params
+        .status = status, .get_tuning = get_tuning, .apply_tuning = apply_tuning
     };
+    if (snapshot.topology == EDEV_FOC_SINGLE_HALL) c->target.winding_current = winding_current;
+    else c->target.current = current;
     rc = edev_foc_shell_make_config(&c->binding, &c->target, &ui);
     if (rc == EDEV_OK) rc = edev_shell_init(&c->shell, &ui, &output, c);
     if (rc == EDEV_OK) c->initialized = true;

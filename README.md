@@ -1,15 +1,22 @@
 # edev-foc-baremetal
 
-可移植的 C99 裸机 FOC 核心，支持三相 BLDC/PMSM 和两相双极步进电机。核心不依赖 Zephyr、RTOS 或堆分配；应用持有实例，板级只提供门控、PWM/绕组输出和 ADC 快照。
+可移植的 C99 裸机 FOC 核心，支持三相 BLDC/PMSM、两相双极步进和单相数字霍尔无刷电机。核心不依赖 Zephyr、RTOS 或堆分配；应用持有实例，板级只提供门控、PWM/绕组输出和 ADC 快照。
 
 第一次使用可跟随[中文使用手册](docs/usage.md)在电脑上完成一次启动、给定电流、停机和改参。接开发板时按[平台接入指南](docs/platforms.md)准备工程、采样中断、输出回调和串口控制台。
 
+要接入硬件刹车、采样超时、温度和绕组过载，请参见[保护接入与交互演示](docs/protection.md)。
+
+单绕组无刷电机和 N+P H 桥使用[单相数字霍尔换相](docs/single-hall.md)，可在主机上用 `--single-hall` 启动交互演示。
+
+
+PY32F002BF15P 实板示例包含 GPIO、TIM1、ADC、串口和 main.c。[接线和启动指南](examples/py32f002b/README.md)
+
 ## 最短接入路径
 
-1. 编译 `src/edev_foc.c`、`src/edev_foc_topology.c`，包含 `include/`。
+1. 编译 `src/edev_foc.c`、`src/edev_foc_topology.c`、`src/edev_foc_protection.c`，包含 `include/`。
 2. 静态声明 `edev_foc_t motor = EDEV_FOC_INITIALIZER`，填写 `edev_foc_config_t`，调用 `edev_foc_init()`。
 3. 在 ADC/PWM 同步的控制中断中构造 `edev_foc_sample_t` 并调用 `edev_foc_step()`；主循环调用 `start/stop/set_current`。
-4. 每个控制周期由板级看门狗负责发现 ADC 丢失，并由 `gate(false)` 确认硬件关断。
+4. 用独立板级看门狗监视有效控制拍。超时时由板级直接封锁输出，再将故障锁存状态提交给库。
 
 ```c
 /* 示例板按 1 A 给定限幅。移植时按实际电机与功率级选值。 */
@@ -56,7 +63,7 @@ static edev_status_t console_setup(void *board_ctx)
 }
 ```
 
-前台把 UART 收到的每个字节交给 `edev_foc_console_feed()`，按约 200 ms 调用 `edev_foc_console_refresh()`。控制中断调用 `edev_foc_step()`。`enter/leave` 用于前台读取快照和参数、提交参数、设置给定电流以及启停和清故障。启停等操作可能在临界区内调用板级 gate 或 PWM 回调，因此回调必须有界且不能等待中断。面板格式化和串口输出均在恢复中断后执行。内置命令为 `start`、`stop`、`clearfault`、`current <id_A> <iq_A>` 和 `param get/set/apply/discard`。
+前台把 UART 收到的每个字节交给 `edev_foc_console_feed()`，按约 200 ms 调用 `edev_foc_console_refresh()`。控制中断调用 `edev_foc_step()`。`enter/leave` 用于前台读取快照和参数、提交参数、设置给定电流以及启停和清故障。启停等操作可能在临界区内调用板级 gate 或 PWM 回调，因此回调必须有界且不能等待中断。面板格式化和串口输出均在恢复中断后执行。内置命令为 `start`、`stop`、`clearfault`、`current <id_A> <iq_A>`、`fault` 和 `param get/set/apply/discard`。
 
 ## 构建与测试
 
